@@ -1,0 +1,13 @@
+# Opens a PR when a new Alpine release (e.g. 3.26) or a newer action version comes out.
+# Same-tag base image updates (security patches of alpine:3.25) are handled by
+# .github/workflows/rebuild-on-base-update.yml without a PR.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

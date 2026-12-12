@@ -1,0 +1,50 @@
+name: Rebuild on base image update
+
+# Daily check: rebuild when the alpine base image digest changed (Alpine
+# security/patch releases) or a newer ser2net package is in the Alpine repo.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      rebuild: ${{ steps.cmp.outputs.rebuild }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare published image with upstream
+        id: cmp
+        run: |
+          base=$(sed -n 's/^FROM \(alpine:[^ @]*\).*/\1/p' Dockerfile)
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ser2net:latest"
+
+          upstream_digest="sha256:$(skopeo inspect --raw "docker://docker.io/library/$base" | sha256sum | cut -d' ' -f1)"
+          upstream_ser2net=$(sh scripts/ser2net-version.sh "$base")
+
+          labels=$(skopeo inspect --creds "${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}" "docker://$image" 2>/dev/null | jq -c '.Labels // {}' || echo '{}')
+          published_digest=$(jq -r '."org.opencontainers.image.base.digest" // ""' <<<"$labels")
+          published_ser2net=$(jq -r '."ser2net.version" // ""' <<<"$labels")
+
+          echo "base digest: published=$published_digest upstream=$upstream_digest"
+          echo "ser2net:     published=$published_ser2net upstream=$upstream_ser2net"
+
+          if [ "$published_digest" != "$upstream_digest" ] || [ "$published_ser2net" != "$upstream_ser2net" ]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            echo "Change found, rebuilding."
+          else
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+            echo "Up to date."
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.rebuild == 'true'
+    uses: ./.github/workflows/build.yml
+    secrets: inherit

@@ -1,0 +1,21 @@
+services:
+  ser2net:
+    image: ghcr.io/bilhert/ser2net:latest
+    container_name: ser2net
+    devices:
+      # Your serial device on the host (find it with: ls -l /dev/serial/by-id/), mapped to /dev/p1
+      - /dev/ttyUSB0:/dev/p1
+    # environment:
+    #   SER2NET_DEVICE: /dev/p1          # serial device inside the container
+    #   SER2NET_PORT: 2001               # TCP port clients connect to
+    #   SER2NET_BAUD: 115200             # baud rate
+    #   SER2NET_SERIAL: n81              # parity, data bits, stop bits
+    #   SER2NET_SERIAL_OPTIONS: local    # extra serialdev options, comma separated
+    #   SER2NET_MAX_CONNECTIONS: 3       # clients that can read at the same time
+    #   SER2NET_KICKOLDUSER: "false"     # "true": a new client kicks the oldest when full
+    #   SER2NET_CONFIG: "true"           # use ./config/ser2net.yaml instead of the variables above
+    # volumes:
+    #   - ./config:/config:ro            # needed when SER2NET_CONFIG is "true"
+    # ports:
+    #   - "2001:2001"                    # only needed for clients outside Docker
+    restart: unless-stopped

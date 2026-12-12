@@ -1,0 +1,9 @@
+connection: &p1
+  accepter: tcp,2001
+  enable: on
+  # /dev/p1 = the device mapped in docker-compose.yml.
+  # DSMR 4/5 meters: 115200 8N1. Older DSMR 2.2 meters: 9600e71.
+  connector: serialdev,/dev/p1,115200n81,local
+  options:
+    max-connections: 3      # e.g. Home Assistant + evcc + one for debugging
+    kickolduser: false

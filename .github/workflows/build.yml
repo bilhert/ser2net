@@ -1,0 +1,101 @@
+name: Build and publish
+
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, entrypoint.sh, scripts/**, .github/workflows/build.yml]
+  pull_request:
+    paths: [Dockerfile, entrypoint.sh, scripts/**, .github/workflows/build.yml]
+  workflow_dispatch:
+  workflow_call:        # used by rebuild-on-base-update.yml
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/ser2net
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read versions
+        id: v
+        run: |
+          base=$(sed -n 's/^FROM \(alpine:[^ @]*\).*/\1/p' Dockerfile)
+          alpine=${base#alpine:}
+          ser2net=$(sh scripts/ser2net-version.sh "$base")
+          base_digest=$(skopeo inspect --raw "docker://docker.io/library/$base" | sha256sum | cut -d' ' -f1)
+          [ -n "$ser2net" ] || { echo "Could not read the ser2net package version"; exit 1; }
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "alpine=$alpine" >> "$GITHUB_OUTPUT"
+          echo "ser2net=$ser2net" >> "$GITHUB_OUTPUT"
+          echo "ser2net_short=${ser2net%-r*}" >> "$GITHUB_OUTPUT"
+          echo "base_digest=sha256:$base_digest" >> "$GITHUB_OUTPUT"
+          echo "Base $base ($base_digest), ser2net $ser2net"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build test image (amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          no-cache: true
+          load: true
+          tags: ser2net:test
+
+      - name: Smoke test
+        run: |
+          command -v socat >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          bash scripts/smoke-test.sh ser2net:test
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=${{ steps.v.outputs.ser2net_short }}
+            type=raw,value=${{ steps.v.outputs.ser2net_short }}-alpine${{ steps.v.outputs.alpine }}
+            type=raw,value={{date 'YYYYMMDD'}}
+          labels: |
+            org.opencontainers.image.title=ser2net
+            org.opencontainers.image.description=ser2net ${{ steps.v.outputs.ser2net }} on Alpine ${{ steps.v.outputs.alpine }}
+            org.opencontainers.image.base.name=docker.io/library/${{ steps.v.outputs.base }}
+            org.opencontainers.image.base.digest=${{ steps.v.outputs.base_digest }}
+            ser2net.version=${{ steps.v.outputs.ser2net }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          pull: true
+          no-cache: true     # always fetch the newest Alpine packages
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Removes images that lost their tags to a newer build. Multi-arch aware: the
+      # per-platform and attestation manifests of tagged images are kept.
+      - name: Clean up untagged images
+        if: github.event_name != 'pull_request'
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          package: ser2net
+          delete-untagged: true
